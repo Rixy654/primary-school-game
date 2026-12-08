@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Space Cat</title>
+  </head>
+  <body>
+    <script>
+      // ╔══════════════════════════════════════════════════════════════════╗
+      // ║   HACK ME!   Change anything below, save, then refresh (F5).    ║
+      // ╚══════════════════════════════════════════════════════════════════╝
+      const SETTINGS = {
+        title: "SPACE CAT",
+        hero: "🐱", // who you play as
+        baddie: "🥦", // what you dodge
+        treat: "🐟", // what you catch
+
+        heroSize: 80, // try 300
+        heroSpeed: 9, // try 40
+        jumpPower: 17, // try 60
+        gravity: 0.7, // try 0.03 for moon gravity
+
+        baddieSize: 60, // try 200
+        baddieSpeed: 4, // try 15
+        baddiesPerSecond: 1.5, // try 30 for a broccoli storm
+        treatsPerSecond: 0.7,
+        pointsPerTreat: 10, // try 1000000
+
+        lives: 3, // try 99
+        getsHarder: true, // speeds up the longer you survive
+        rainbowMode: false, // try true
+        background: "#1b1464", // any colour name works too, like "hotpink"
+        sound: true,
+      };
+      // ════════════════════ End of the easy-to-hack bit ════════════════════
+    </script>
+
+    <canvas id="game" aria-label="Game screen"></canvas>
+    <div id="bug" hidden>
+      <h1>BUG!</h1>
+      <p>The settings at the top of the file have a mistake in them.</p>
+      <p>
+        Look for a missing comma <b>,</b> or a missing quote <b>"</b> then save
+        and refresh.
+      </p>
+    </div>
+
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #1b1464;
+      }
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        touch-action: none;
+        cursor: pointer;
+      }
+      #bug {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        text-align: center;
+        background: #ff3d7f;
+        color: #fff;
+        padding: 1rem;
+        font:
+          700 clamp(1.1rem, 2.4vw, 2rem) "Arial Rounded MT Bold",
+          "Trebuchet MS",
+          "Segoe UI",
+          sans-serif;
+      }
+      #bug[hidden] {
+        display: none;
+      }
+      #bug h1 {
+        font-size: clamp(4rem, 16vw, 12rem);
+        margin: 0;
+        letter-spacing: 0.05em;
+      }
+      #bug p {
+        margin: 0.4em 0;
+      }
+      #bug b {
+        background: #fff;
+        color: #ff3d7f;
+        padding: 0 0.35em;
+        border-radius: 0.2em;
+      }
+    </style>
+
+    <script>
+      (() => {
+        "use strict";
+
+        // If the settings block has a typo, SETTINGS never gets made. Say so loudly.
+        if (typeof SETTINGS === "undefined") {
+          document.getElementById("bug").hidden = false;
+          document.getElementById("game").style.display = "none";
+          return;
+        }
+
+        const S = SETTINGS; // read live every frame, so changes in the console work straight away
+        const DEFAULTS = {
+          heroSize: 80,
+          heroSpeed: 9,
+          jumpPower: 17,
+          gravity: 0.7,
+          baddieSize: 60,
+          baddieSpeed: 4,
+          baddiesPerSecond: 1.5,
+          treatsPerSecond: 0.7,
+          pointsPerTreat: 10,
+          lives: 3,
+        };
+        const num = (key) =>
+          typeof S[key] === "number" && !Number.isNaN(S[key])
+            ? S[key]
+            : DEFAULTS[key];
+
+        const FONT =
+          '"Arial Rounded MT Bold", "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
+        const EMOJI =
+          '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+        const INK = "#ffffff",
+          SUN = "#ffd23f",
+          PINK = "#ff3d7f",
+          MINT = "#3ff0c0";
+        const MAX_THINGS = 400;
+
+        const canvas = document.getElementById("game");
+        const ctx = canvas.getContext("2d");
+        let W = 0,
+          H = 0,
+          groundY = 0;
+
+        function resize() {
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          W = window.innerWidth;
+          H = window.innerHeight;
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          groundY = H - Math.max(50, H * 0.09);
+        }
+        window.addEventListener("resize", resize);
+        resize();
+
+        // ---------- Stars ----------
+        const stars = Array.from({ length: 90 }, () => ({
+          x: Math.random(),
+          y: Math.random(),
+          r: 0.6 + Math.random() * 2.2,
+          v: 0.02 + Math.random() * 0.06,
+        }));
+
+        // ---------- Game state ----------
+        let state = "title"; // "title", "play" or "over"
+        let hero,
+          things,
+          pops,
+          score,
+          lives,
+          best = 0;
+        let elapsed,
+          spawnBaddie,
+          spawnTreat,
+          safeUntil,
+          shake,
+          overAt = 0,
+          clock = 0;
+
+        function reset() {
+          hero = { x: W / 2, alt: 0, vy: 0, lean: 0 };
+          things = [];
+          pops = [];
+          score = 0;
+          lives = num("lives");
+          elapsed = 0;
+          spawnBaddie = 0;
+          spawnTreat = 0;
+          safeUntil = 0;
+          shake = 0;
+        }
+        reset();
+
+        function start() {
+          reset();
+          state = "play";
+          beep(520, 0.08);
+          beep(780, 0.12, 0.09);
+        }
+
+        // ---------- Controls: keyboard, and touch for whiteboards ----------
+        const keys = new Set();
+        let pointerX = null;
+
+        function jump() {
+          if (state === "play" && hero.alt <= 0) {
+            hero.vy = num("jumpPower");
+            beep(440, 0.1, 0, "triangle");
+          }
+        }
+        function go() {
+          if (state === "title") start();
+          else if (state === "over" && clock - overAt > 0.8) start();
+        }
+
+        window.addEventListener("keydown", (e) => {
+          const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+          if (
+            ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(k)
+          )
+            e.preventDefault();
+          if (e.repeat) return;
+          keys.add(k);
+          if (k === " " || k === "ArrowUp" || k === "w") {
+            if (state === "play") jump();
+            else go();
+          }
+          if (k === "Enter") go();
+        });
+        window.addEventListener("keyup", (e) =>
+          keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key),
+        );
+        window.addEventListener("blur", () => {
+          keys.clear();
+          pointerX = null;
+        });
+
+        canvas.addEventListener("pointerdown", (e) => {
+          if (state !== "play") {
+            go();
+            return;
+          }
+          pointerX = e.clientX;
+          if (e.clientY < H * 0.5) jump();
+        });
+        canvas.addEventListener("pointermove", (e) => {
+          if (pointerX !== null) pointerX = e.clientX;
+        });
+        window.addEventListener("pointerup", () => {
+          pointerX = null;
+        });
+
+        // ---------- Sound ----------
+        let audio = null;
+        function beep(freq, dur, delay = 0, type = "square") {
+          if (!S.sound) return;
+          try {
+            audio =
+              audio || new (window.AudioContext || window.webkitAudioContext)();
+            const t = audio.currentTime + delay;
+            const osc = audio.createOscillator(),
+              gain = audio.createGain();
+            osc.type = type;
+            osc.frequency.value = freq;
+            gain.gain.setValueAtTime(0.08, t);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+            osc.connect(gain).connect(audio.destination);
+            osc.start(t);
+            osc.stop(t + dur);
+          } catch (err) {
+            /* no sound on this computer, carry on */
+          }
+        }
+
+        // ---------- Making things fall ----------
+        function drop(kind, harder) {
+          if (things.length >= MAX_THINGS) return;
+          const size = kind === "baddie" ? Math.max(8, num("baddieSize")) : 52;
+          const speed = kind === "baddie" ? num("baddieSpeed") * harder : 3.2;
+          things.push({
+            kind,
+            size,
+            x: size / 2 + Math.random() * Math.max(1, W - size),
+            y: -size,
+            vy: speed * (0.8 + Math.random() * 0.5),
+            turn: Math.random() * 6.3,
+            spin: (Math.random() - 0.5) * 0.08,
+          });
+        }
+
+        // ---------- One step of the game ----------
+        function update(dt) {
+          const f = dt * 60; // 1 at 60 frames a second
+          clock += dt;
+          shake = Math.max(0, shake - dt * 30);
+          for (const s of stars) {
+            s.y += s.v * dt;
+            if (s.y > 1) {
+              s.y = 0;
+              s.x = Math.random();
+            }
+          }
+          for (const p of pops) {
+            p.y -= 60 * dt;
+            p.life -= dt;
+          }
+          pops = pops.filter((p) => p.life > 0);
+          if (state !== "play") return;
+
+          elapsed += dt;
+          const harder = S.getsHarder ? 1 + Math.min(elapsed / 30, 3) : 1;
+          const size = Math.max(10, num("heroSize"));
+
+          // Move the hero
+          let dir = 0;
+          if (keys.has("ArrowLeft") || keys.has("a")) dir -= 1;
+          if (keys.has("ArrowRight") || keys.has("d")) dir += 1;
+          const step = num("heroSpeed") * f;
+          if (dir === 0 && pointerX !== null) {
+            const gap = pointerX - hero.x;
+            dir = Math.abs(gap) < step ? 0 : Math.sign(gap);
+            if (dir === 0) hero.x = pointerX;
+          }
+          hero.x += dir * step;
+          hero.x = Math.max(size / 2, Math.min(W - size / 2, hero.x));
+          hero.lean += (dir * 0.18 - hero.lean) * Math.min(1, 0.2 * f);
+
+          // Jumping and gravity
+          if (hero.alt > 0 || hero.vy > 0) {
+            hero.alt += hero.vy * f;
+            hero.vy -= num("gravity") * f;
+            if (hero.alt <= 0) {
+              hero.alt = 0;
+              hero.vy = 0;
+            }
+          }
+
+          // New baddies and treats
+          spawnBaddie += Math.max(0, num("baddiesPerSecond")) * harder * dt;
+          spawnTreat += Math.max(0, num("treatsPerSecond")) * dt;
+          while (spawnBaddie >= 1) {
+            spawnBaddie -= 1;
+            drop("baddie", harder);
+          }
+          while (spawnTreat >= 1) {
+            spawnTreat -= 1;
+            drop("treat", harder);
+          }
+          if (spawnBaddie > 50) spawnBaddie = 0;
+
+          // Falling and bumping
+          const hx = hero.x,
+            hy = groundY - hero.alt - size / 2;
+          const keep = [];
+          for (const t of things) {
+            t.y += t.vy * f;
+            t.turn += t.spin * f;
+            const touching =
+              Math.hypot(t.x - hx, t.y - hy) < size * 0.42 + t.size * 0.38;
+            if (touching && t.kind === "treat") {
+              score += num("pointsPerTreat");
+              pops.push({
+                x: t.x,
+                y: t.y,
+                life: 0.8,
+                text: "+" + num("pointsPerTreat").toLocaleString("en-GB"),
+                colour: SUN,
+              });
+              beep(880, 0.07);
+              beep(1320, 0.1, 0.06);
+              continue;
+            }
+            if (touching && t.kind === "baddie" && clock > safeUntil) {
+              lives -= 1;
+              safeUntil = clock + 1.2;
+              shake = 14;
+              pops.push({
+                x: t.x,
+                y: t.y,
+                life: 0.8,
+                text: "OUCH!",
+                colour: PINK,
+              });
+              beep(160, 0.25, 0, "sawtooth");
+              if (lives <= 0) {
+                state = "over";
+                overAt = clock;
+                best = Math.max(best, score);
+                beep(300, 0.2, 0.15, "sawtooth");
+                beep(200, 0.4, 0.35, "sawtooth");
+              }
+              continue;
+            }
+            if (t.y < groundY + t.size) keep.push(t);
+          }
+          things = keep;
+        }
+
+        // ---------- Drawing ----------
+        function emoji(char, x, y, size, turn = 0, alpha = 1) {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(turn);
+          ctx.globalAlpha = alpha;
+          ctx.font = `${size}px ${EMOJI}`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = INK;
+          ctx.fillText(String(char), 0, size * 0.06);
+          ctx.restore();
+        }
+
+        function words(text, x, y, size, colour, align = "center") {
+          ctx.font = `700 ${size}px ${FONT}`;
+          ctx.textAlign = align;
+          ctx.textBaseline = "middle";
+          ctx.lineJoin = "round";
+          ctx.lineWidth = Math.max(4, size * 0.16);
+          ctx.strokeStyle = "rgba(10, 8, 50, 0.85)";
+          ctx.strokeText(text, x, y);
+          ctx.fillStyle = colour;
+          ctx.fillText(text, x, y);
+        }
+
+        function draw() {
+          ctx.save();
+          if (shake > 0)
+            ctx.translate(
+              (Math.random() - 0.5) * shake,
+              (Math.random() - 0.5) * shake,
+            );
+
+          // Sky
+          ctx.fillStyle = "#1b1464";
+          ctx.fillRect(-20, -20, W + 40, H + 40);
+          ctx.fillStyle = S.rainbowMode
+            ? `hsl(${(clock * 80) % 360}, 75%, 38%)`
+            : String(S.background);
+          ctx.fillRect(-20, -20, W + 40, H + 40);
+          ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+          for (const s of stars) {
+            ctx.beginPath();
+            ctx.arc(s.x * W, s.y * groundY, s.r, 0, 6.3);
+            ctx.fill();
+          }
+
+          // Ground
+          ctx.fillStyle = MINT;
+          ctx.fillRect(-20, groundY, W + 40, H - groundY + 20);
+          ctx.fillStyle = "rgba(10, 8, 50, 0.18)";
+          for (let x = 30; x < W; x += 140) {
+            ctx.beginPath();
+            ctx.ellipse(
+              x + ((x * 7) % 50),
+              groundY + 22 + (x % 3) * 8,
+              26,
+              7,
+              0,
+              0,
+              6.3,
+            );
+            ctx.fill();
+          }
+
+          // Falling things
+          for (const t of things)
+            emoji(
+              t.kind === "baddie" ? S.baddie : S.treat,
+              t.x,
+              t.y,
+              t.size,
+              t.turn,
+            );
+
+          // Hero
+          const size = Math.max(10, num("heroSize"));
+          const heroY = groundY - hero.alt - size / 2;
+          const blink =
+            state === "play" &&
+            clock < safeUntil &&
+            Math.floor(clock * 12) % 2 === 0;
+          ctx.fillStyle =
+            state === "title" ? "transparent" : "rgba(10, 8, 50, 0.25)";
+          const shadow = Math.max(0.25, 1 - hero.alt / 500);
+          ctx.beginPath();
+          ctx.ellipse(
+            hero.x,
+            groundY + 6,
+            size * 0.4 * shadow,
+            size * 0.1 * shadow,
+            0,
+            0,
+            6.3,
+          );
+          ctx.fill();
+          if (state !== "title")
+            emoji(S.hero, hero.x, heroY, size, hero.lean, blink ? 0.3 : 1);
+          if (heroY + size / 2 < 0) {
+            const metres = Math.round(hero.alt / 50);
+            words(
+              "▲ " + metres.toLocaleString("en-GB") + " m up!",
+              Math.max(110, Math.min(W - 110, hero.x)),
+              110,
+              30,
+              SUN,
+            );
+          }
+
+          // Pop-up words
+          for (const p of pops) {
+            ctx.globalAlpha = Math.min(1, p.life * 2.5);
+            words(p.text, p.x, p.y, 34, p.colour);
+          }
+          ctx.globalAlpha = 1;
+          ctx.restore();
+
+          // Scoreboard
+          if (state !== "title") {
+            words(score.toLocaleString("en-GB"), 28, 46, 52, SUN, "left");
+            const hearts =
+              lives > 8 ? "♥ × " + lives : "♥".repeat(Math.max(0, lives));
+            words(hearts, W - 28, 46, 44, PINK, "right");
+          }
+
+          if (state === "title") {
+            const big = Math.min(
+              W / (String(S.title).length * 0.62 + 1),
+              H * 0.24,
+            );
+            emoji(
+              S.hero,
+              W / 2,
+              H * 0.24 + Math.sin(clock * 3) * 10,
+              Math.min(H * 0.2, 170),
+            );
+            words(String(S.title), W / 2, H * 0.47, big, SUN);
+            words(
+              `Catch the ${S.treat}   Dodge the ${S.baddie}`,
+              W / 2,
+              H * 0.63,
+              Math.min(40, W / 22),
+              INK,
+            );
+            words(
+              "Arrow keys to move, SPACE to jump",
+              W / 2,
+              H * 0.71,
+              Math.min(30, W / 30),
+              INK,
+            );
+            if (Math.floor(clock * 2) % 2 === 0)
+              words(
+                "Press SPACE to start",
+                W / 2,
+                H * 0.82,
+                Math.min(44, W / 20),
+                MINT,
+              );
+          }
+
+          if (state === "over") {
+            ctx.fillStyle = "rgba(10, 8, 50, 0.55)";
+            ctx.fillRect(0, 0, W, H);
+            words("GAME OVER", W / 2, H * 0.34, Math.min(W / 7, H * 0.2), PINK);
+            words(
+              "You scored " + score.toLocaleString("en-GB"),
+              W / 2,
+              H * 0.52,
+              Math.min(56, W / 16),
+              SUN,
+            );
+            words(
+              "Best today: " + best.toLocaleString("en-GB"),
+              W / 2,
+              H * 0.62,
+              Math.min(34, W / 26),
+              INK,
+            );
+            if (clock - overAt > 0.8 && Math.floor(clock * 2) % 2 === 0)
+              words(
+                "Press SPACE to play again",
+                W / 2,
+                H * 0.78,
+                Math.min(40, W / 22),
+                MINT,
+              );
+          }
+        }
+
+        // ---------- The loop that runs it all, 60 times a second ----------
+        let last = performance.now();
+        function frame(now) {
+          const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+          last = now;
+          update(dt);
+          draw();
+          requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+
+        // A peek inside, handy for the browser console.
+        window.GAME = {
+          get state() {
+            return state;
+          },
+          get score() {
+            return score;
+          },
+          get lives() {
+            return lives;
+          },
+          get hero() {
+            return { ...hero };
+          },
+          get things() {
+            return things.length;
+          },
+        };
+      })();
+    </script>
+  </body>
+</html>
